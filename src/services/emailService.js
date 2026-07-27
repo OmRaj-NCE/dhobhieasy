@@ -1,12 +1,23 @@
 import emailjs from '@emailjs/browser'
+import { config } from '../lib/config'
 
-// Get credentials from environment variables
-const PUBLIC_KEY = import.meta.env.VITE_EMAILJS_PUBLIC_KEY
-const SERVICE_ID = import.meta.env.VITE_EMAILJS_SERVICE_ID
-const TEMPLATE_ID = import.meta.env.VITE_EMAILJS_TEMPLATE_ID
+// Get credentials from config
+const PUBLIC_KEY = config.emailjsPublicKey
+const SERVICE_ID = config.emailjsServiceId
+const TEMPLATE_ID = config.emailjsTemplateId
 
-// Initialize EmailJS
-emailjs.init(PUBLIC_KEY)
+// Check if credentials exist
+if (!PUBLIC_KEY || !SERVICE_ID || !TEMPLATE_ID) {
+  console.warn('⚠️ EmailJS credentials missing. Emails will not work.')
+  console.warn('PUBLIC_KEY:', PUBLIC_KEY ? 'present' : 'missing')
+  console.warn('SERVICE_ID:', SERVICE_ID ? 'present' : 'missing')
+  console.warn('TEMPLATE_ID:', TEMPLATE_ID ? 'present' : 'missing')
+}
+
+// Initialize EmailJS only if public key exists
+if (PUBLIC_KEY) {
+  emailjs.init(PUBLIC_KEY)
+}
 
 // Status message mapping
 const getStatusMessage = (status, orderNumber) => {
