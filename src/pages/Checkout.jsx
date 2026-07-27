@@ -7,6 +7,7 @@ import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import Input from '../components/ui/Input'
 import ProtectedRoute from '../components/common/ProtectedRoute'
+import { sendOrderEmail } from '../services/emailService'
 
 const Checkout = () => {
   const { user, profile } = useAuth()
@@ -255,6 +256,30 @@ const Checkout = () => {
       }
 
       console.log('✅ Order items created')
+
+      // Send email notification (non-blocking)
+      try {
+        const emailData = {
+          email: user.email,
+          customer_name: profile?.full_name || user?.user_metadata?.full_name || 'Customer',
+          order_number: orderNumber,
+          order_id: orderId,
+          status: 'pending',
+          pickup_date: pickupDate,
+          pickup_time: selectedSlot,
+          total: total,
+        }
+        
+        const emailResult = await sendOrderEmail(emailData)
+        if (emailResult.success) {
+          console.log('📧 Order confirmation email sent')
+        } else {
+          console.warn('⚠️ Email not sent:', emailResult.error)
+        }
+      } catch (emailError) {
+        console.warn('⚠️ Email sending failed:', emailError)
+        // Don't stop the order flow if email fails
+      }
 
       // Create status history entry
       try {

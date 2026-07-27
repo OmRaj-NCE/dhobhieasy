@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './AuthContext'
 
@@ -11,41 +11,65 @@ export const NotificationProvider = ({ children }) => {
   const [notifications, setNotifications] = useState([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [loading, setLoading] = useState(true)
+  const subscriptionRef = useRef(null)
 
   useEffect(() => {
-    if (user) {
-      fetchNotifications()
-      subscribeToNotifications()
-    } else {
-      setNotifications([])
-      setUnreadCount(0)
-      setLoading(false)
+    let isMounted = true
+
+    const fetchNotifications = async () => {
+      if (!user) {
+        setNotifications([])
+        setUnreadCount(0)
+        setLoading(false)
+        return
+      }
+
+      try {
+        const { data, error } = await supabase
+          .from('notifications')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(50)
+
+        if (error) throw error
+
+        if (isMounted) {
+          setNotifications(data || [])
+          const unread = data?.filter(n => !n.is_read).length || 0
+          setUnreadCount(unread)
+        }
+      } catch (error) {
+        console.error('Error fetching notifications:', error)
+      } finally {
+        if (isMounted) setLoading(false)
+      }
+    }
+
+    fetchNotifications()
+
+    // Clean up subscription on unmount
+    return () => {
+      isMounted = false
+      if (subscriptionRef.current) {
+        subscriptionRef.current.unsubscribe()
+        subscriptionRef.current = null
+      }
     }
   }, [user])
 
-  const fetchNotifications = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(50)
+  // Set up realtime subscription in a separate effect
+  useEffect(() => {
+    if (!user) return
 
-      if (error) throw error
-
-      setNotifications(data || [])
-      const unread = data?.filter(n => !n.is_read).length || 0
-      setUnreadCount(unread)
-    } catch (error) {
-      console.error('Error fetching notifications:', error)
-    } finally {
-      setLoading(false)
+    // Clean up old subscription
+    if (subscriptionRef.current) {
+      subscriptionRef.current.unsubscribe()
+      subscriptionRef.current = null
     }
-  }
 
-  const subscribeToNotifications = () => {
-    const subscription = supabase
+    // Create new subscription
+    const channel = supabase
       .channel('notifications_channel')
       .on(
         'postgres_changes',
@@ -61,12 +85,19 @@ export const NotificationProvider = ({ children }) => {
           setUnreadCount(prev => prev + 1)
         }
       )
-      .subscribe()
+      .subscribe((status) => {
+        console.log('📡 Notification subscription status:', status)
+      })
+
+    subscriptionRef.current = channel
 
     return () => {
-      subscription.unsubscribe()
+      if (subscriptionRef.current) {
+        subscriptionRef.current.unsubscribe()
+        subscriptionRef.current = null
+      }
     }
-  }
+  }, [user])
 
   const markAsRead = async (notificationId) => {
     try {
@@ -89,6 +120,8 @@ export const NotificationProvider = ({ children }) => {
   }
 
   const markAllAsRead = async () => {
+    if (!user) return
+
     try {
       const { error } = await supabase
         .from('notifications')
@@ -116,16 +149,42 @@ export const NotificationProvider = ({ children }) => {
 
       if (error) throw error
 
+      const deleted = notifications.find(n => n.id === notificationId)
       setNotifications(prev =>
         prev.filter(n => n.id !== notificationId)
       )
-      // Update unread count if the deleted notification was unread
-      const deleted = notifications.find(n => n.id === notificationId)
       if (deleted && !deleted.is_read) {
         setUnreadCount(prev => Math.max(0, prev - 1))
       }
     } catch (error) {
       console.error('Error deleting notification:', error)
+    }
+  }
+
+  const refresh = async () => {
+    setLoading(true)
+    if (!user) {
+      setLoading(false)
+      return
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(50)
+
+      if (error) throw error
+
+      setNotifications(data || [])
+      const unread = data?.filter(n => !n.is_read).length || 0
+      setUnreadCount(unread)
+    } catch (error) {
+      console.error('Error refreshing notifications:', error)
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -136,7 +195,7 @@ export const NotificationProvider = ({ children }) => {
     markAsRead,
     markAllAsRead,
     deleteNotification,
-    refresh: fetchNotifications,
+    refresh,
   }
 
   return (
